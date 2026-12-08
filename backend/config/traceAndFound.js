@@ -43,7 +43,11 @@ let enabled = false;
  * endpoint/apiKey/organizationId aren't all configured.
  */
 function initTraceAndFound() {
-  const { endpoint, apiKey, organizationId, application, terminal } = config.traceAndFound;
+  const { enabled: switchedOn, endpoint, apiKey, organizationId, application, terminal } = config.traceAndFound;
+  if (!switchedOn) {
+    logger.info('TraceAndFound disabled (TRACEANDFOUND_ENABLED=false) — skipping.');
+    return;
+  }
   if (!endpoint || !apiKey || !organizationId) {
     logger.info('TraceAndFound not configured (endpoint/apiKey/organizationId missing) — skipping.');
     return;

@@ -39,6 +39,8 @@ const envVarsSchema = Joi.object()
     // endpoint/apiKey/organizationId aren't set, tracing is simply skipped
     // (see config/traceAndFound.js). Also readable directly by the SDK
     // itself via the same env var names, per its own docs.
+    TRACEANDFOUND_ENABLED:        Joi.boolean().truthy('1', 'yes', 'on').falsy('0', 'no', 'off').empty('').default(true)
+      .description('Master switch for TraceAndFound — set false to turn all tracing off'),
     TRACEANDFOUND_ENDPOINT:       Joi.string().description('TraceAndFound endpoint URL'),
     TRACEANDFOUND_API_KEY:        Joi.string().description('TraceAndFound API key'),
     TRACEANDFOUND_ORGANIZATION_ID: Joi.string().description('TraceAndFound organization id'),
@@ -96,7 +98,8 @@ module.exports = {
     maxSize: envVars.MAX_FILE_SIZE,
   },
   traceAndFound: {
-    endpoint:       envVars.TRACEANDFOUND_ENDPOINT,
+    enabled:        envVars.TRACEANDFOUND_ENABLED,
+    endpoint:      envVars.TRACEANDFOUND_ENDPOINT,
     apiKey:         envVars.TRACEANDFOUND_API_KEY,
     organizationId: envVars.TRACEANDFOUND_ORGANIZATION_ID,
     application:    envVars.TRACEANDFOUND_APPLICATION,
