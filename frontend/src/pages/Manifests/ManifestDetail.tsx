@@ -8,6 +8,7 @@ import { toast } from '../../components/tpfcs/Toast';
 import BackButton from '../../components/tpfcs/BackButton';
 import ManifestFuelTab from './ManifestFuelTab';
 import ManifestActionsDropdown from '../../components/tpfcs/ManifestActionsDropdown';
+import AddChassisModal from '../../components/tpfcs/AddChassisModal';
 import { useAuth } from '../../store/authStore';
 
 const STEPS = [
@@ -28,6 +29,7 @@ export default function ManifestDetail() {
   const [vehicles,   setVehicles]  = useState<Vehicle[]>([]);
   const [loading,    setLoading]   = useState(true);
   const [showImport, setShowImport]= useState(false);
+  const [showAddChassis, setShowAddChassis] = useState(false);
   const [file,       setFile]      = useState<File | null>(null);
   const [dragOver,   setDragOver]  = useState(false);
   const [importing,  setImporting] = useState(false);
@@ -124,6 +126,7 @@ export default function ManifestDetail() {
             manifestId={Number(id)}
             showDelete={false}
             onImport={() => setShowImport(true)}
+            onAddChassis={manifest.status !== 'closed' && manifest.status !== 'cancelled' ? () => setShowAddChassis(true) : undefined}
           />
           {isSuperAdmin && manifest.status !== 'closed' && manifest.status !== 'cancelled' && (
             <button
@@ -255,6 +258,10 @@ export default function ManifestDetail() {
         <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5">
           <ManifestFuelTab manifestId={Number(id)} />
         </div>
+      )}
+
+      {showAddChassis && (
+        <AddChassisModal manifestId={Number(id)} onClose={() => setShowAddChassis(false)} onAdded={load} />
       )}
 
       {/* Import modal — Excel / CSV file upload */}

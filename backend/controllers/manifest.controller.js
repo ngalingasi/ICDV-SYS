@@ -166,4 +166,13 @@ const importVehicles = catchAsync(async (req, res) => {
   res.json(await manifestModel.importVehicles(Number(req.params.manifestId), rows, req.user.user_id, req.icdvId));
 });
 
-module.exports = { createManifest, getNextNumber, getManifests, getManifest, updateManifest, deleteManifest, previewCSV, importVehicles };
+// Paste-in "forgotten chassis" add. body: { chassis: string[], preview?: boolean }
+const addChassis = catchAsync(async (req, res) => {
+  const { chassis, preview } = req.body || {};
+  if (!Array.isArray(chassis)) throw new ApiError(httpStatus.BAD_REQUEST, 'chassis must be an array');
+  res.json(await manifestModel.addChassisToManifest(
+    Number(req.params.manifestId), chassis, req.user, req.icdvId, preview === true
+  ));
+});
+
+module.exports = { createManifest, getNextNumber, getManifests, getManifest, updateManifest, deleteManifest, previewCSV, importVehicles, addChassis };

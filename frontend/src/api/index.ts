@@ -47,6 +47,7 @@ export const manifestsApi = {
   delete:         (id: number)                        => client.delete(`/manifests/${id}`),
   previewCSV:     (id: number, formData: FormData)    => client.post(`/manifests/${id}/preview-csv`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
   importVehicles: (id: number, formData: FormData)    => client.post(`/manifests/${id}/import-vehicles`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  addChassis:     (id: number, chassis: string[], preview = false) => client.post(`/manifests/${id}/add-chassis`, { chassis, preview }),
   deliverySheet:         (id: number) => client.get(`/manifests/${id}/delivery-sheet`),
   combinedDeliverySheet: (id: number) => client.get(`/manifests/${id}/delivery-sheet/combined`),
 };

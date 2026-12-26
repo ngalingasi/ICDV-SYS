@@ -22,6 +22,7 @@ interface ManifestActionsDropdownProps {
   showDelete?: boolean;
   onDelete?:   () => void;
   onImport?:   () => void;
+  onAddChassis?: () => void;
   compact?:    boolean;
 }
 
@@ -30,6 +31,7 @@ export default function ManifestActionsDropdown({
   showDelete = true,
   onDelete,
   onImport,
+  onAddChassis,
   compact = false,
 }: ManifestActionsDropdownProps) {
   const { user } = useAuth();
@@ -124,6 +126,12 @@ export default function ManifestActionsDropdown({
       {canManageManifests && onImport && (
         <button onClick={() => { close(); onImport(); }} className={itemCls}>
           <ImportIcon /> Import Vehicles
+        </button>
+      )}
+
+      {canManageManifests && onAddChassis && (
+        <button onClick={() => { close(); onAddChassis(); }} className={itemCls}>
+          <ImportIcon /> Add Chassis Numbers
         </button>
       )}
 

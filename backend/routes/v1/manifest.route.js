@@ -40,6 +40,7 @@ router.route('/:manifestId')
 
 router.post('/:manifestId/preview-csv',    auth('manageManifests'), tenant(), csvUpload.single('csv'), ctrl.previewCSV);
 router.post('/:manifestId/import-vehicles',auth('manageManifests'), tenant(), csvUpload.single('csv'), ctrl.importVehicles);
+router.post('/:manifestId/add-chassis',   auth('manageManifests'), tenant(), ctrl.addChassis);
 
 // ── Delivery Sheet ────────────────────────────────────────────────────────────
 // Restricted to printDeliverySheet right (migration 008)

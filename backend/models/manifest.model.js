@@ -262,7 +262,143 @@ const importVehicles = async (manifestId, rows, creatorId, icdvId = null) => {
   });
 };
 
+// ── Add chassis numbers to an existing manifest (forgotten at import time) ────
+// Rules (agreed with the business):
+//   • closed / cancelled manifests are blocked
+//   • new vehicles always start as workflow_status='manifested' at the vessel
+//   • a chassis that already exists anywhere in the ICDV is REPORTED and NOT added
+//     (with the manifest it lives on) — never moved
+//   • every added vehicle is stamped in `notes` with who/when, plus an audit event
+const ADD_CHASSIS_MAX     = 500;
+const CHASSIS_MAX_LEN     = 50;               // vehicles.chassis_number is varchar(50)
+const SHARED_FIELDS       = ['self_driven', 'declaration_no', 'trip_no', 'terminal_gate_no', 'vessel_visit'];
+const BLOCKED_STATUSES    = ['closed', 'cancelled'];
+
+// Copy a shared field from siblings only when EVERY existing vehicle agrees on one
+// non-null value — otherwise leave it blank rather than guess.
+const getSharedDefaults = async (conn, manifestId) => {
+  const selects = SHARED_FIELDS
+    .map(f => `COUNT(DISTINCT ${f}) AS d_${f}, MIN(${f}) AS v_${f}, SUM(${f} IS NULL) AS n_${f}`)
+    .join(', ');
+  const [[row]] = await conn.query(`SELECT COUNT(*) AS total, ${selects} FROM vehicles WHERE manifest_id=?`, [manifestId]);
+  const out = {};
+  for (const f of SHARED_FIELDS) {
+    out[f] = row && Number(row.total) > 0 && Number(row[`d_${f}`]) === 1 && Number(row[`n_${f}`]) === 0
+      ? row[`v_${f}`] : null;
+  }
+  return out;
+};
+
+const normaliseChassisList = (input) => {
+  const raw = Array.isArray(input) ? input : [];
+  const seen = new Set();
+  const valid = []; const invalid = []; const inPasteDuplicates = [];
+  for (const item of raw) {
+    const c = String(item ?? '').trim().toUpperCase();
+    if (!c) continue;
+    if (c.length > CHASSIS_MAX_LEN || /\s/.test(c)) { invalid.push(c.slice(0, 60)); continue; }
+    if (seen.has(c)) { inPasteDuplicates.push(c); continue; }
+    seen.add(c); valid.push(c);
+  }
+  return { valid, invalid, inPasteDuplicates };
+};
+
+/**
+ * @param {boolean} preview  true → classify only, write nothing
+ * @returns {{ preview, to_add, added, duplicates, invalid, in_paste_duplicates }}
+ */
+const addChassisToManifest = async (manifestId, chassisInput, user, icdvId = null, preview = false) => {
+  const manifest = await getManifestById(manifestId, icdvId);
+  if (BLOCKED_STATUSES.includes(manifest.status)) {
+    throw new ApiError(httpStatus.CONFLICT, `This manifest is ${manifest.status}. Vehicles cannot be added.`);
+  }
+  const { valid, invalid, inPasteDuplicates } = normaliseChassisList(chassisInput);
+  if (!valid.length && !invalid.length) throw new ApiError(httpStatus.BAD_REQUEST, 'No chassis numbers provided');
+  if (valid.length > ADD_CHASSIS_MAX) {
+    throw new ApiError(httpStatus.BAD_REQUEST, `Too many chassis numbers (max ${ADD_CHASSIS_MAX} at a time)`);
+  }
+  const effectiveIcdvId = manifest.icdv_id;
+
+  const findExisting = async (runner, list) => {
+    if (!list.length) return new Map();
+    const [rows] = await runner(
+      `SELECT v.vehicle_id, v.chassis_number, v.manifest_id, m.manifest_number
+         FROM vehicles v LEFT JOIN manifests m ON m.manifest_id = v.manifest_id
+        WHERE v.icdv_id=? AND v.chassis_number IN (?)`,
+      [effectiveIcdvId, list]
+    );
+    return new Map(rows.map(r => [String(r.chassis_number).toUpperCase(), r]));
+  };
+  const dupEntry = (c, r) => ({
+    chassis: c, vehicle_id: r.vehicle_id, manifest_id: r.manifest_id,
+    manifest_number: r.manifest_number,
+    same_manifest: Number(r.manifest_id) === Number(manifestId),
+  });
+
+  if (preview) {
+    const existing = await findExisting((sql, p) => query(sql, p).then(rows => [rows]), valid);
+    const duplicates = valid.filter(c => existing.has(c)).map(c => dupEntry(c, existing.get(c)));
+    return {
+      preview: true,
+      to_add: valid.filter(c => !existing.has(c)),
+      added: [], duplicates, invalid, in_paste_duplicates: inPasteDuplicates,
+    };
+  }
+
+  const [adder] = await query('SELECT full_name FROM users WHERE user_id=?', [user.user_id]);
+  const adderName = adder?.full_name || `user #${user.user_id}`;
+  const stamp = `Added after manifest import by ${adderName} on ${new Date().toISOString().slice(0, 10)}`;
+
+  const result = await transaction(async (conn) => {
+    // Lock the manifest row so a concurrent close/add can't interleave, and re-check status.
+    const [[locked]] = await conn.query('SELECT status FROM manifests WHERE manifest_id=? FOR UPDATE', [manifestId]);
+    if (!locked || BLOCKED_STATUSES.includes(locked.status)) {
+      throw new ApiError(httpStatus.CONFLICT, 'This manifest is no longer open. Vehicles cannot be added.');
+    }
+    const existing = await findExisting((sql, p) => conn.query(sql, p), valid);
+    const duplicates = valid.filter(c => existing.has(c)).map(c => dupEntry(c, existing.get(c)));
+    const toInsert = valid.filter(c => !existing.has(c));
+    const defaults = await getSharedDefaults(conn, manifestId);
+    const added = [];
+
+    for (const chassis of toInsert) {
+      const [r] = await conn.query(
+        `INSERT INTO vehicles
+           (icdv_id, manifest_id, chassis_number,
+            self_driven, declaration_no, trip_no, terminal_gate_no, vessel_visit,
+            release_status, operational_status, workflow_status, current_location,
+            notes, created_by)
+         VALUES (?,?,?,?,?,?,?,?, 'unreleased','pending','manifested','vessel', ?, ?)`,
+        [effectiveIcdvId, manifestId, chassis,
+         defaults.self_driven, defaults.declaration_no, defaults.trip_no,
+         defaults.terminal_gate_no, defaults.vessel_visit, stamp, user.user_id]
+      );
+      added.push({ vehicle_id: r.insertId, chassis });
+    }
+
+    if (added.length) {
+      await conn.query(
+        `UPDATE manifests
+            SET manifested_count = (SELECT COUNT(*) FROM vehicles v WHERE v.manifest_id=? AND v.workflow_status='manifested'),
+                updated_by=?, updated_at=NOW()
+          WHERE manifest_id=?`,
+        [manifestId, user.user_id, manifestId]
+      );
+    }
+    return { preview: false, to_add: [], added, duplicates, invalid, in_paste_duplicates: inPasteDuplicates };
+  });
+
+  captureEvent('manifest.chassis_added', effectiveIcdvId, {
+    manifest_id: manifestId, added: result.added.length,
+    duplicates: result.duplicates.length, invalid: result.invalid.length, by: user.user_id,
+  });
+  if (result.added.length) {
+    captureMetric('manifest.chassis_added', effectiveIcdvId, result.added.length, { unit: 'vehicles' });
+  }
+  return result;
+};
+
 module.exports = {
   createManifest, getManifests, getManifestById,
-  updateManifest, deleteManifest, importVehicles, generateManifestNumber,
+  updateManifest, deleteManifest, importVehicles, addChassisToManifest, generateManifestNumber,
 };
